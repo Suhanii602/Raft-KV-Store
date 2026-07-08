@@ -14,6 +14,7 @@ public class RaftNode {
     private volatile Role role = Role.FOLLOWER;
     private volatile long currentTerm = 0;
     private volatile String votedFor = null;
+    private volatile String currentLeaderId = null;
 
     private final List<LogEntry> log = new ArrayList<>();
     private volatile long commitIndex = 0;
@@ -21,6 +22,7 @@ public class RaftNode {
 
     private final String nodeId;
     private final List<RaftPeer> peers = new ArrayList<>();
+    private final ConcurrentHashMap<String, String> stateMachine = new ConcurrentHashMap<>();
 
     private final Object lock = new Object();
     private final Random random = new Random();
@@ -54,11 +56,25 @@ public class RaftNode {
         return nodeId;
     }
 
+    public String getCurrentLeaderId() {
+        return currentLeaderId;
+    }
+
+    public String getLeaderAddress() {
+        if (currentLeaderId == null) return null;
+        if (currentLeaderId.equals(nodeId)) return null; // I am the leader
+        for (RaftPeer peer : peers) {
+            if (peer.getPeerId().equals(currentLeaderId)) {
+                return peer.getAddress();
+            }
+        }
+        return null;
+    }
+
     public void printStatus() {
         System.out.println("Node " + nodeId + " | Role: " + role + " | Term: " + currentTerm);
     }
 
-    // Call this once after the server has started and peers are added
     public void start() {
         resetElectionTimer();
     }
@@ -68,7 +84,7 @@ public class RaftNode {
             if (electionTimer != null) {
                 electionTimer.cancel(false);
             }
-            long timeoutMs = 3000 + random.nextInt(3000); // randomized 3-6 seconds
+            long timeoutMs = 3000 + random.nextInt(3000);
             electionTimer = scheduler.schedule(this::startElection, timeoutMs, TimeUnit.MILLISECONDS);
         }
     }
@@ -81,10 +97,10 @@ public class RaftNode {
             System.out.println("Node " + nodeId + " starting election for term " + currentTerm);
         }
 
-        resetElectionTimer(); // in case this election doesn't finish in time
+        resetElectionTimer();
 
         long electionTerm = currentTerm;
-        AtomicInteger votesReceived = new AtomicInteger(1); // vote for self
+        AtomicInteger votesReceived = new AtomicInteger(1);
         int majority = (peers.size() + 1) / 2 + 1;
 
         for (RaftPeer peer : peers) {
@@ -113,7 +129,7 @@ public class RaftNode {
                         }
                     }
                 } catch (StatusRuntimeException e) {
-                    // Peer unreachable — expected if it's down, just skip
+                    // Peer unreachable — skip
                 }
             });
         }
@@ -122,6 +138,7 @@ public class RaftNode {
     private void becomeLeader() {
         if (role == Role.LEADER) return;
         role = Role.LEADER;
+        currentLeaderId = nodeId; // PHASE 5: track self as leader
         System.out.println("Node " + nodeId + " became LEADER for term " + currentTerm);
 
         if (electionTimer != null) {
@@ -146,7 +163,7 @@ public class RaftNode {
                             .setLeaderId(nodeId)
                             .setPrevLogIndex(0)
                             .setPrevLogTerm(0)
-                            .setLeaderCommit(0)
+                            .setLeaderCommit(commitIndex)
                             .build();
                     AppendEntriesResponse response = peer.getStub().appendEntries(request);
                     synchronized (lock) {
@@ -155,8 +172,7 @@ public class RaftNode {
                         }
                     }
                 } catch (StatusRuntimeException e) {
-                    // Peer unreachable — expected if it's down
-                    //System.out.println("Node " + nodeId + " FAILED to reach peer " + peer.getPeerId() + ": " + e.getMessage());
+                    // Peer unreachable — skip
                 }
             });
         }
@@ -208,34 +224,33 @@ public class RaftNode {
             if (request.getTerm() >= currentTerm) {
                 currentTerm = request.getTerm();
                 role = Role.FOLLOWER;
+                currentLeaderId = request.getLeaderId(); // PHASE 5: track who the leader is
                 if (heartbeatTimer != null) {
                     heartbeatTimer.cancel(false);
                 }
             }
 
             resetElectionTimer();
-            for (LogEntry entry: request.getEntriesList()){
-                if(entry.getIndex()>log.size()){
+
+            for (LogEntry entry : request.getEntriesList()) {
+                if (entry.getIndex() > log.size()) {
                     log.add(entry);
                 }
             }
+
             long newCommitIndex = Math.min(request.getLeaderCommit(), log.size());
-            while (commitIndex < newCommitIndex){
+            while (commitIndex < newCommitIndex) {
                 commitIndex++;
-                LogEntry entry = log.get((int) commitIndex -1);
-                String[] parts =entry.getCommand().split("=",2);
-                if (parts.length ==2){
+                LogEntry entry = log.get((int) commitIndex - 1);
+                String[] parts = entry.getCommand().split("=", 2);
+                if (parts.length == 2) {
                     stateMachine.put(parts[0], parts[1]);
                 }
             }
+
             return AppendEntriesResponse.newBuilder().setTerm(currentTerm).setSuccess(true).build();
         }
     }
-
-    // Add this field near your other fields
-    private final ConcurrentHashMap<String, String> stateMachine = new ConcurrentHashMap<>();
-
-// Add these two methods anywhere in the class
 
     public String get(String key) {
         return stateMachine.get(key);
@@ -250,7 +265,7 @@ public class RaftNode {
 
         synchronized (lock) {
             if (role != Role.LEADER) {
-                return false; // Phase 5 will redirect instead of just failing
+                return false;
             }
             entryTerm = currentTerm;
             prevIndex = log.size();
@@ -266,9 +281,8 @@ public class RaftNode {
             log.add(entry);
         }
 
-        int majorityNeeded = (peers.size() + 1) / 2; // additional acks needed beyond self
+        int majorityNeeded = (peers.size() + 1) / 2;
         CountDownLatch latch = new CountDownLatch(majorityNeeded);
-
         LogEntry entryToSend = log.get((int) entryIndex - 1);
 
         for (RaftPeer peer : peers) {
@@ -287,7 +301,7 @@ public class RaftNode {
                         latch.countDown();
                     }
                 } catch (StatusRuntimeException e) {
-                    // Peer unreachable — it just won't count toward the latch
+                    // Peer unreachable — skip
                 }
             });
         }

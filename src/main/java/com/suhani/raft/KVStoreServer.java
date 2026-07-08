@@ -19,8 +19,14 @@ public class KVStoreServer {
         @Override
         public void put(PutRequest request, StreamObserver<PutResponse> responseObserver) {
             boolean success = node.put(request.getKey(), request.getValue());
-            PutResponse response = PutResponse.newBuilder().setSuccess(success).build();
-            responseObserver.onNext(response);
+            PutResponse.Builder builder = PutResponse.newBuilder().setSuccess(success);
+            if (!success){
+                String leaderAddress=node.getLeaderAddress();
+                if (leaderAddress != null) {
+                    builder.setRedirectTo(leaderAddress);
+                }
+            }
+            responseObserver.onNext(builder.build());
             responseObserver.onCompleted();
         }
 

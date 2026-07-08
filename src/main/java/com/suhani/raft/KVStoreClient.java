@@ -4,28 +4,35 @@ import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 
 public class KVStoreClient {
+
+    private static KVStoreServiceGrpc.KVStoreServiceBlockingStub stubForAddress(String address) {
+        String[] parts = address.split(":");
+        ManagedChannel channel = ManagedChannelBuilder
+                .forAddress(parts[0], Integer.parseInt(parts[1]))
+                .usePlaintext()
+                .build();
+        return KVStoreServiceGrpc.newBlockingStub(channel);
+    }
+
     public static void main(String[] args) {
+        // Intentionally starting with node-1 regardless of who the leader is
+        String startAddress = "localhost:50051";
+        KVStoreServiceGrpc.KVStoreServiceBlockingStub stub = stubForAddress(startAddress);
 
-        // Step 1: Put via the LEADER (node-3, port 50053)
-        ManagedChannel leaderChannel = ManagedChannelBuilder.forAddress("localhost", 50053)
-                .usePlaintext()
-                .build();
-        KVStoreServiceGrpc.KVStoreServiceBlockingStub leaderStub = KVStoreServiceGrpc.newBlockingStub(leaderChannel);
+        PutRequest putRequest = PutRequest.newBuilder().setKey("city").setValue("Bhopal").build();
+        PutResponse putResponse = stub.put(putRequest);
 
-        PutRequest putRequest = PutRequest.newBuilder().setKey("name").setValue("Suhani").build();
-        PutResponse putResponse = leaderStub.put(putRequest);
-        System.out.println("Put via leader (node-3): success=" + putResponse.getSuccess());
-        leaderChannel.shutdown();
+        if (!putResponse.getSuccess() && !putResponse.getRedirectTo().isEmpty()) {
+            System.out.println("Redirected to leader at: " + putResponse.getRedirectTo());
+            stub = stubForAddress(putResponse.getRedirectTo());
+            putResponse = stub.put(putRequest);
+        }
 
-        // Step 2: Get via a FOLLOWER (node-1, port 50051)
-        ManagedChannel followerChannel = ManagedChannelBuilder.forAddress("localhost", 50051)
-                .usePlaintext()
-                .build();
-        KVStoreServiceGrpc.KVStoreServiceBlockingStub followerStub = KVStoreServiceGrpc.newBlockingStub(followerChannel);
+        System.out.println("Put success: " + putResponse.getSuccess());
 
-        GetRequest getRequest = GetRequest.newBuilder().setKey("name").build();
-        GetResponse getResponse = followerStub.get(getRequest);
-        System.out.println("Get via follower (node-1): found=" + getResponse.getFound() + ", value=" + getResponse.getValue());
-        followerChannel.shutdown();
+        // Read from node-2 to confirm replication
+        KVStoreServiceGrpc.KVStoreServiceBlockingStub followerStub = stubForAddress("localhost:50052");
+        GetResponse getResponse = followerStub.get(GetRequest.newBuilder().setKey("city").build());
+        System.out.println("Get from node-2: found=" + getResponse.getFound() + ", value=" + getResponse.getValue());
     }
 }

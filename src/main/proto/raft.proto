@@ -55,6 +55,7 @@ message PutRequest {
 
 message PutResponse {
   bool success = 1;
+  string redirectTo=2;
 }
 
 message GetRequest {
@@ -64,4 +65,5 @@ message GetRequest {
 message GetResponse {
   string value = 1;
   bool found = 2;
+  string redirectTo=3;
 }
