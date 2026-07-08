@@ -20,6 +20,7 @@ public class RaftNode {
     private volatile long commitIndex = 0;
     private volatile long lastApplied = 0;
 
+    private final PersistentState persistentState;
     private final String nodeId;
     private final List<RaftPeer> peers = new ArrayList<>();
     private final ConcurrentHashMap<String, String> stateMachine = new ConcurrentHashMap<>();
@@ -34,6 +35,18 @@ public class RaftNode {
 
     public RaftNode(String nodeId) {
         this.nodeId = nodeId;
+        this.persistentState = new PersistentState(nodeId);
+
+        // Load persisted state if it exists
+        String[] votedForHolder = new String[]{null};
+        long[] termHolder = persistentState.loadTermAndVote(votedForHolder);
+        this.currentTerm = termHolder[0];
+        this.votedFor = votedForHolder[0];
+        this.log.addAll(persistentState.loadLog());
+
+        if (currentTerm > 0 || !log.isEmpty()) {
+            System.out.println("Node " + nodeId + " restored state: term=" + currentTerm + ", logSize=" + log.size());
+        }
     }
 
     public void addPeer(RaftPeer peer) {
@@ -79,6 +92,10 @@ public class RaftNode {
         resetElectionTimer();
     }
 
+    private void persist() {
+        persistentState.save(currentTerm, votedFor, log);
+    }
+
     private void resetElectionTimer() {
         synchronized (lock) {
             if (electionTimer != null) {
@@ -94,6 +111,7 @@ public class RaftNode {
             role = Role.CANDIDATE;
             currentTerm++;
             votedFor = nodeId;
+            persist();
             System.out.println("Node " + nodeId + " starting election for term " + currentTerm);
         }
 
@@ -200,12 +218,14 @@ public class RaftNode {
                 currentTerm = request.getTerm();
                 votedFor = null;
                 role = Role.FOLLOWER;
+                persist();
             }
 
             boolean canVote = (votedFor == null || votedFor.equals(request.getCandidateId()));
 
             if (canVote) {
                 votedFor = request.getCandidateId();
+                persist();
                 System.out.println("Node " + nodeId + " voted for " + request.getCandidateId() + " in term " + currentTerm);
                 resetElectionTimer();
                 return RequestVoteResponse.newBuilder().setTerm(currentTerm).setVoteGranted(true).build();
@@ -235,6 +255,7 @@ public class RaftNode {
             for (LogEntry entry : request.getEntriesList()) {
                 if (entry.getIndex() > log.size()) {
                     log.add(entry);
+                    persist();
                 }
             }
 

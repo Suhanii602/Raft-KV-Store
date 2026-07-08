@@ -1,0 +1,5 @@
+term=11
+votedFor=node-3
+logSize=2
+entry=7,1,city=Bhopal
+entry=11,2,city=Bhopal
