@@ -1,4 +1,8 @@
-term=11
-votedFor=node-2
-logSize=1
+term=16
+votedFor=node-3
+logSize=5
 entry=11,2,city=Bhopal
+entry=15,3,chaos-probe=test
+entry=15,4,chaos-key=before-kill
+entry=16,4,chaos-probe=test
+entry=16,5,chaos-key=after-kill
