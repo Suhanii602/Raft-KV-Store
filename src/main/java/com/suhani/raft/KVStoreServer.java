@@ -20,8 +20,8 @@ public class KVStoreServer {
         public void put(PutRequest request, StreamObserver<PutResponse> responseObserver) {
             boolean success = node.put(request.getKey(), request.getValue());
             PutResponse.Builder builder = PutResponse.newBuilder().setSuccess(success);
-            if (!success){
-                String leaderAddress=node.getLeaderAddress();
+            if (!success) {
+                String leaderAddress = node.getLeaderAddress();
                 if (leaderAddress != null) {
                     builder.setRedirectTo(leaderAddress);
                 }
@@ -50,6 +50,13 @@ public class KVStoreServer {
 
         RaftNode node = new RaftNode(myId);
 
+        // Start visualizer BEFORE adding peers and starting elections
+        int wsPort = myPort + 1000;
+        VisualizerBroadcaster broadcaster = new VisualizerBroadcaster(wsPort);
+        broadcaster.start();
+        node.setBroadcaster(broadcaster);
+        System.out.println("Visualizer WebSocket on port " + wsPort);
+
         for (int i = 2; i < args.length; i++) {
             String[] parts = args[i].split(":");
             String peerId = parts[0];
@@ -64,7 +71,7 @@ public class KVStoreServer {
                 .build();
 
         server.start();
-        node.start();
+        node.start(); // elections start AFTER broadcaster is set
         System.out.println("Node " + myId + " started on port " + myPort + " with " + node.getPeers().size() + " peers");
         server.awaitTermination();
     }

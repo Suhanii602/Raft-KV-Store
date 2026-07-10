@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch;
 
 public class RaftNode {
 
+    private VisualizerBroadcaster broadcaster;
     private volatile Role role = Role.FOLLOWER;
     private volatile long currentTerm = 0;
     private volatile String votedFor = null;
@@ -53,6 +54,19 @@ public class RaftNode {
         peers.add(peer);
     }
 
+    public void setBroadcaster(VisualizerBroadcaster broadcaster) {
+        this.broadcaster = broadcaster;
+    }
+
+    private void emit(String eventJson) {
+        if (broadcaster != null) {
+            if (eventJson.contains("role_change")) {
+                broadcaster.setCurrentState(eventJson);
+            }
+            broadcaster.broadcast(eventJson);
+        }
+    }
+
     public List<RaftPeer> getPeers() {
         return peers;
     }
@@ -90,6 +104,13 @@ public class RaftNode {
 
     public void start() {
         resetElectionTimer();
+
+        // Broadcast current state every 2 seconds so visualizer always stays in sync
+        scheduler.scheduleAtFixedRate(() -> {
+            emit("{\"type\":\"role_change\",\"node\":\"" + nodeId
+                    + "\",\"role\":\"" + role
+                    + "\",\"term\":" + currentTerm + "}");
+        }, 0, 2000, TimeUnit.MILLISECONDS);
     }
 
     private void persist() {
@@ -113,6 +134,7 @@ public class RaftNode {
             votedFor = nodeId;
             persist();
             System.out.println("Node " + nodeId + " starting election for term " + currentTerm);
+            emit("{\"type\":\"role_change\",\"node\":\"" + nodeId + "\",\"role\":\"CANDIDATE\",\"term\":" + currentTerm + "}");
         }
 
         resetElectionTimer();
@@ -130,8 +152,11 @@ public class RaftNode {
                             .setLastLogIndex(0)
                             .setLastLogTerm(0)
                             .build();
-
+                    emit("{\"type\":\"rpc\",\"from\":\"" + nodeId + "\",\"to\":\"" + peer.getPeerId() + "\",\"rpc\":\"vote_request\"}");
                     RequestVoteResponse response = peer.getStub().requestVote(request);
+                    emit("{\"type\":\"rpc\",\"from\":\"" + peer.getPeerId() + "\",\"to\":\"" + nodeId + "\",\"rpc\":\"vote_response\",\"granted\":" + response.getVoteGranted() + "}");
+
+                    //RequestVoteResponse response = peer.getStub().requestVote(request);
 
                     synchronized (lock) {
                         if (response.getTerm() > currentTerm) {
@@ -158,6 +183,7 @@ public class RaftNode {
         role = Role.LEADER;
         currentLeaderId = nodeId; // PHASE 5: track self as leader
         System.out.println("Node " + nodeId + " became LEADER for term " + currentTerm);
+        emit("{\"type\":\"role_change\",\"node\":\"" + nodeId + "\",\"role\":\"LEADER\",\"term\":" + currentTerm + "}");
 
         if (electionTimer != null) {
             electionTimer.cancel(false);
@@ -201,6 +227,7 @@ public class RaftNode {
         currentTerm = newTerm;
         votedFor = null;
         System.out.println("Node " + nodeId + " stepping down to FOLLOWER for term " + currentTerm);
+        emit("{\"type\":\"role_change\",\"node\":\"" + nodeId + "\",\"role\":\"FOLLOWER\",\"term\":" + currentTerm + "}");
 
         if (heartbeatTimer != null) {
             heartbeatTimer.cancel(false);
@@ -226,6 +253,9 @@ public class RaftNode {
             if (canVote) {
                 votedFor = request.getCandidateId();
                 persist();
+                votedFor = request.getCandidateId();
+                persist();
+                emit("{\"type\":\"voted\",\"node\":\"" + nodeId + "\",\"for\":\"" + request.getCandidateId() + "\",\"term\":" + currentTerm + "}");
                 System.out.println("Node " + nodeId + " voted for " + request.getCandidateId() + " in term " + currentTerm);
                 resetElectionTimer();
                 return RequestVoteResponse.newBuilder().setTerm(currentTerm).setVoteGranted(true).build();

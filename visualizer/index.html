@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Raft Cluster Visualizer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0f1117; color: #fff; font-family: 'Segoe UI', sans-serif; overflow: hidden; }
+
+  #title {
+    text-align: center;
+    padding: 16px;
+    font-size: 20px;
+    font-weight: 600;
+    color: #a0aec0;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+  }
+
+  #canvas-container {
+    position: relative;
+    width: 100vw;
+    height: calc(100vh - 120px);
+  }
+
+  svg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+
+  .node-group { cursor: pointer; }
+
+  .node-circle {
+    stroke-width: 3;
+    transition: all 0.3s ease;
+  }
+
+  .node-label {
+    font-size: 13px;
+    font-weight: 600;
+    fill: white;
+    text-anchor: middle;
+    dominant-baseline: middle;
+    pointer-events: none;
+  }
+
+  .node-role {
+    font-size: 11px;
+    fill: #a0aec0;
+    text-anchor: middle;
+    dominant-baseline: middle;
+    pointer-events: none;
+  }
+
+  .node-term {
+    font-size: 10px;
+    fill: #718096;
+    text-anchor: middle;
+    pointer-events: none;
+  }
+
+  .kill-btn {
+    font-size: 10px;
+    fill: #fc8181;
+    text-anchor: middle;
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .kill-btn:hover { fill: #ff4444; }
+
+  .rpc-arrow {
+    stroke-width: 2;
+    fill: none;
+    opacity: 0;
+  }
+
+  .rpc-dot {
+    r: 6;
+    opacity: 0;
+  }
+
+  #log {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 100px;
+    background: #1a1d2e;
+    border-top: 1px solid #2d3748;
+    overflow-y: auto;
+    padding: 8px 16px;
+    font-size: 11px;
+    font-family: monospace;
+    color: #68d391;
+  }
+
+  .log-entry { margin: 2px 0; }
+  .log-vote { color: #f6e05e; }
+  .log-leader { color: #68d391; }
+  .log-rpc { color: #63b3ed; }
+  .log-candidate { color: #f6ad55; }
+</style>
+</head>
+<body>
+
+<div id="title">⚡ Raft Cluster Live Visualizer</div>
+<div id="canvas-container">
+  <svg id="svg"></svg>
+</div>
+<div id="log"></div>
+
+<script>
+const NODES = [
+  { id: 'node-1', wsPort: 51051 },
+  { id: 'node-2', wsPort: 51052 },
+  { id: 'node-3', wsPort: 51053 },
+];
+
+const COLORS = {
+  FOLLOWER:  { fill: '#2d3748', stroke: '#4a5568' },
+  CANDIDATE: { fill: '#744210', stroke: '#f6ad55' },
+  LEADER:    { fill: '#1a4731', stroke: '#68d391' },
+  DEAD:      { fill: '#1a1a1a', stroke: '#333' },
+};
+
+const RPC_COLORS = {
+  vote_request:   '#f6ad55',
+  vote_response:  '#f6e05e',
+  append_entries: '#63b3ed',
+  voted:          '#68d391',
+};
+
+// State
+const state = {};
+NODES.forEach(n => {
+  state[n.id] = { role: 'FOLLOWER', term: 0, alive: false };
+});
+
+// Layout — nodes in a triangle
+const cx = window.innerWidth / 2;
+const cy = (window.innerHeight - 120) / 2;
+const radius = Math.min(cx, cy) * 0.55;
+
+function nodePosition(index) {
+  const angle = (index / NODES.length) * 2 * Math.PI - Math.PI / 2;
+  return {
+    x: cx + radius * Math.cos(angle),
+    y: cy + radius * Math.sin(angle),
+  };
+}
+
+const positions = {};
+NODES.forEach((n, i) => { positions[n.id] = nodePosition(i); });
+
+// SVG setup
+const svg = document.getElementById('svg');
+
+function svgEl(tag, attrs) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+  return el;
+}
+
+// Draw connection lines between all pairs
+NODES.forEach((a, i) => {
+  NODES.forEach((b, j) => {
+    if (j <= i) return;
+    const pa = positions[a.id], pb = positions[b.id];
+    const line = svgEl('line', {
+      x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y,
+      stroke: '#2d3748', 'stroke-width': 1.5,
+      'stroke-dasharray': '6,4', opacity: 0.5
+    });
+    svg.appendChild(line);
+  });
+});
+
+// Draw nodes
+const nodeEls = {};
+NODES.forEach(n => {
+  const p = positions[n.id];
+  const g = svgEl('g', { class: 'node-group', transform: `translate(${p.x},${p.y})` });
+
+  const circle = svgEl('circle', {
+    class: 'node-circle', r: 48,
+    fill: COLORS.FOLLOWER.fill, stroke: COLORS.FOLLOWER.stroke
+  });
+
+  const label = svgEl('text', { class: 'node-label', y: -10 });
+  label.textContent = n.id;
+
+  const roleText = svgEl('text', { class: 'node-role', y: 8 });
+  roleText.textContent = 'FOLLOWER';
+
+  const termText = svgEl('text', { class: 'node-term', y: 24 });
+  termText.textContent = 'term: 0';
+
+  const killBtn = svgEl('text', { class: 'kill-btn', y: 70 });
+  killBtn.textContent = '✕ KILL';
+  killBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    killNode(n.id);
+  });
+
+  g.appendChild(circle);
+  g.appendChild(label);
+  g.appendChild(roleText);
+  g.appendChild(termText);
+  g.appendChild(killBtn);
+  svg.appendChild(g);
+
+  nodeEls[n.id] = { circle, roleText, termText, killBtn };
+});
+
+function updateNode(nodeId) {
+  const s = state[nodeId];
+  const el = nodeEls[nodeId];
+  const colors = s.alive ? COLORS[s.role] : COLORS.DEAD;
+  el.circle.setAttribute('fill', colors.fill);
+  el.circle.setAttribute('stroke', colors.stroke);
+  el.roleText.textContent = s.alive ? s.role : 'DEAD';
+  el.termText.textContent = 'term: ' + s.term;
+}
+
+// Animate an RPC arrow flying between two nodes
+function animateRPC(fromId, toId, color) {
+  const from = positions[fromId];
+  const to = positions[toId];
+  if (!from || !to) return;
+
+  const dot = svgEl('circle', {
+    r: 6, fill: color, opacity: 1
+  });
+  svg.appendChild(dot);
+
+  const duration = 600;
+  const start = performance.now();
+
+  function step(now) {
+    const t = Math.min((now - start) / duration, 1);
+    const x = from.x + (to.x - from.x) * t;
+    const y = from.y + (to.y - from.y) * t;
+    dot.setAttribute('cx', x);
+    dot.setAttribute('cy', y);
+    dot.setAttribute('opacity', 1 - t * 0.3);
+    if (t < 1) {
+      requestAnimationFrame(step);
+    } else {
+      svg.removeChild(dot);
+    }
+  }
+  requestAnimationFrame(step);
+}
+
+// Log panel
+function addLog(message, cssClass) {
+  const logEl = document.getElementById('log');
+  const div = document.createElement('div');
+  div.className = 'log-entry ' + (cssClass || '');
+  const time = new Date().toLocaleTimeString('en', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  div.textContent = '[' + time + '] ' + message;
+  logEl.appendChild(div);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+// Handle events from Java
+function handleEvent(nodeId, event) {
+  const e = JSON.parse(event);
+
+  if (e.type === 'role_change') {
+    state[nodeId].role = e.role;
+    state[nodeId].term = e.term;
+    state[nodeId].alive = true;
+    updateNode(nodeId);
+
+    const cssClass = e.role === 'LEADER' ? 'log-leader'
+                   : e.role === 'CANDIDATE' ? 'log-candidate' : '';
+    addLog(nodeId + ' → ' + e.role + ' (term ' + e.term + ')', cssClass);
+  }
+
+  if (e.type === 'rpc') {
+    const color = RPC_COLORS[e.rpc] || '#fff';
+    animateRPC(e.from, e.to, color);
+    addLog(e.from + ' → ' + e.to + ' [' + e.rpc + ']', 'log-rpc');
+  }
+
+  if (e.type === 'voted') {
+    animateRPC(e.node, e.for, RPC_COLORS.voted);
+    addLog(e.node + ' voted for ' + e.for + ' (term ' + e.term + ')', 'log-vote');
+  }
+}
+
+// Kill a node by sending message over its WebSocket
+function killNode(nodeId) {
+  const node = NODES.find(n => n.id === nodeId);
+  if (!node || !node.ws || node.ws.readyState !== WebSocket.OPEN) {
+    addLog('Cannot kill ' + nodeId + ' — not connected', '');
+    return;
+  }
+  addLog('Sending kill command to ' + nodeId + '...', 'log-candidate');
+  node.ws.send('kill');
+  state[nodeId].alive = false;
+  state[nodeId].role = 'DEAD';
+  updateNode(nodeId);
+}
+
+// Connect to each node's WebSocket
+function connectNode(node) {
+  const ws = new WebSocket('ws://localhost:' + node.wsPort);
+  node.ws = ws;
+
+  ws.onopen = () => {
+    state[node.id].alive = true;
+    updateNode(node.id);
+    addLog(node.id + ' connected (ws:' + node.wsPort + ')', 'log-leader');
+  };
+
+  ws.onmessage = (msg) => {
+    handleEvent(node.id, msg.data);
+  };
+
+  ws.onclose = () => {
+    state[node.id].alive = false;
+    state[node.id].role = 'DEAD';
+    updateNode(node.id);
+    // Retry connection after 2 seconds (handles node restart)
+    setTimeout(() => connectNode(node), 2000);
+  };
+
+  ws.onerror = () => {
+    // Will trigger onclose, which handles retry
+  };
+}
+
+NODES.forEach(connectNode);
+addLog('Visualizer started — waiting for nodes...', '');
+</script>
+</body>
+</html>

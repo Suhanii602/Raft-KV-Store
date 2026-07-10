@@ -1,5 +1,5 @@
-term=16
-votedFor=node-3
+term=52
+votedFor=node-2
 logSize=5
 entry=11,2,city=Bhopal
 entry=15,3,chaos-probe=test
