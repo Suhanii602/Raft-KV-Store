@@ -1,0 +1,7 @@
+BENCHMARK: Raft KV Store vs Redis
+Operations per test: 200
+Raft PUT: 194 ops/sec (1026ms)
+Raft GET: 766 ops/sec (261ms)
+Redis PUT: 16666 ops/sec (12ms)
+Redis GET: 15384 ops/sec (13ms)
+Note: Raft guarantees fault tolerance across 3 nodes; Redis is single-node.

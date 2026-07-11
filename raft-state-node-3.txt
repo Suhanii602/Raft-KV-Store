@@ -1,4 +1,4 @@
-term=60
+term=64
 votedFor=node-3
 logSize=6
 entry=7,1,city=Bhopal
