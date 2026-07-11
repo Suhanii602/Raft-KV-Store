@@ -1,6 +1,6 @@
-term=64
+term=65
 votedFor=node-1
-logSize=215
+logSize=217
 entry=7,1,city=Bhopal
 entry=11,2,city=Bhopal
 entry=21,6,chaos-probe=test
@@ -216,3 +216,5 @@ entry=64,214,bench-key=bench-value
 entry=64,215,bench-key=bench-value
 entry=64,216,bench-key=bench-value
 entry=64,217,bench-key=bench-value
+entry=64,218,chaos-probe=test
+entry=64,219,chaos-key=before-kill
