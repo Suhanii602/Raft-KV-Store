@@ -1,25 +1,25 @@
-=== CHAOS TEST STARTED: 2026-07-11T11:26:42.679770200 ===
+=== CHAOS TEST STARTED: 2026-07-15T17:08:30.683626200 ===
 
-[11:26:43.024] Identifying current leader...
-[11:26:43.300] Current leader: node-3 on port 50053
+[17:08:31.076] Identifying current leader...
+[17:08:31.417] Current leader: node-2 on port 50052
 
-[11:26:43.305] Writing test value before killing leader...
-[11:26:43.315] Pre-kill write success: true
+[17:08:31.424] Writing test value before killing leader...
+[17:08:31.441] Pre-kill write success: true
 
-[11:26:43.320] KILLING leader node-3 on port 50053...
-[11:26:43.813] Kill command executed.
+[17:08:31.441] KILLING leader node-2 on port 50052...
+[17:08:31.873] Kill command executed.
 
-[11:26:43.814] Waiting for new leader...
-[11:26:47.418] New leader elected: node-1 on port 50051
-[11:26:47.419] Recovery time: 3605ms
+[17:08:31.873] Waiting for new leader...
+[17:08:37.097] New leader elected: node-1 on port 50051
+[17:08:37.097] Recovery time: 5224ms
 
-[11:26:47.423] Writing to new leader after failover...
-[11:26:47.434] Post-failover write success: true
+[17:08:37.097] Writing to new leader after failover...
+[17:08:37.115] Post-failover write success: true
 
 === CHAOS TEST SUMMARY ===
-Leader killed:        node-3 (port 50053)
+Leader killed:        node-2 (port 50052)
 New leader elected:   node-1 (port 50051)
-Recovery time:        3605ms
+Recovery time:        5224ms
 Pre-kill write:       SUCCESS
 Post-failover write:  SUCCESS
 Result:               PASS

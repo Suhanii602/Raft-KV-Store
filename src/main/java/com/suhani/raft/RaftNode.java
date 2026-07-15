@@ -38,15 +38,26 @@ public class RaftNode {
         this.nodeId = nodeId;
         this.persistentState = new PersistentState(nodeId);
 
-        // Load persisted state if it exists
         String[] votedForHolder = new String[]{null};
         long[] termHolder = persistentState.loadTermAndVote(votedForHolder);
         this.currentTerm = termHolder[0];
         this.votedFor = votedForHolder[0];
         this.log.addAll(persistentState.loadLog());
 
+        // Initialize lastApplied from restored log size
+        // (we re-apply all log entries to state machine on startup)
+        for (LogEntry entry : this.log) {
+            String[] parts = entry.getCommand().split("=", 2);
+            if (parts.length == 2) {
+                stateMachine.put(parts[0], parts[1]);
+            }
+        }
+        this.lastApplied = this.log.size();
+        this.commitIndex = this.log.size();
+
         if (currentTerm > 0 || !log.isEmpty()) {
-            System.out.println("Node " + nodeId + " restored state: term=" + currentTerm + ", logSize=" + log.size());
+            System.out.println("Node " + nodeId + " restored state: term="
+                    + currentTerm + ", logSize=" + log.size());
         }
     }
 
@@ -89,7 +100,7 @@ public class RaftNode {
 
     public String getLeaderAddress() {
         if (currentLeaderId == null) return null;
-        if (currentLeaderId.equals(nodeId)) return null; // I am the leader
+        if (currentLeaderId.equals(nodeId)) return null;
         for (RaftPeer peer : peers) {
             if (peer.getPeerId().equals(currentLeaderId)) {
                 return peer.getAddress();
@@ -105,7 +116,7 @@ public class RaftNode {
     public void start() {
         resetElectionTimer();
 
-        // Broadcast current state every 2 seconds so visualizer always stays in sync
+        // Broadcast current state every 2 seconds so visualizer stays in sync
         scheduler.scheduleAtFixedRate(() -> {
             emit("{\"type\":\"role_change\",\"node\":\"" + nodeId
                     + "\",\"role\":\"" + role
@@ -134,7 +145,8 @@ public class RaftNode {
             votedFor = nodeId;
             persist();
             System.out.println("Node " + nodeId + " starting election for term " + currentTerm);
-            emit("{\"type\":\"role_change\",\"node\":\"" + nodeId + "\",\"role\":\"CANDIDATE\",\"term\":" + currentTerm + "}");
+            emit("{\"type\":\"role_change\",\"node\":\"" + nodeId
+                    + "\",\"role\":\"CANDIDATE\",\"term\":" + currentTerm + "}");
         }
 
         resetElectionTimer();
@@ -146,8 +158,12 @@ public class RaftNode {
         for (RaftPeer peer : peers) {
             rpcExecutor.submit(() -> {
                 try {
-                    long lastLogIndex = log.size();
-                    long lastLogTerm = log.isEmpty() ? 0 : log.get(log.size() - 1).getTerm();
+                    long lastLogIndex;
+                    long lastLogTerm;
+                    synchronized (lock) {
+                        lastLogIndex = log.size();
+                        lastLogTerm = log.isEmpty() ? 0 : log.get(log.size() - 1).getTerm();
+                    }
 
                     RequestVoteRequest request = RequestVoteRequest.newBuilder()
                             .setTerm(electionTerm)
@@ -155,20 +171,30 @@ public class RaftNode {
                             .setLastLogIndex(lastLogIndex)
                             .setLastLogTerm(lastLogTerm)
                             .build();
-                    emit("{\"type\":\"rpc\",\"from\":\"" + nodeId + "\",\"to\":\"" + peer.getPeerId() + "\",\"rpc\":\"vote_request\"}");
-                    RequestVoteResponse response = peer.getStub().requestVote(request);
-                    emit("{\"type\":\"rpc\",\"from\":\"" + peer.getPeerId() + "\",\"to\":\"" + nodeId + "\",\"rpc\":\"vote_response\",\"granted\":" + response.getVoteGranted() + "}");
 
-                    //RequestVoteResponse response = peer.getStub().requestVote(request);
+                    emit("{\"type\":\"rpc\",\"from\":\"" + nodeId
+                            + "\",\"to\":\"" + peer.getPeerId()
+                            + "\",\"rpc\":\"vote_request\"}");
+
+                    RequestVoteResponse response = peer.getStub().requestVote(request);
+
+                    emit("{\"type\":\"rpc\",\"from\":\"" + peer.getPeerId()
+                            + "\",\"to\":\"" + nodeId
+                            + "\",\"rpc\":\"vote_response\",\"granted\":"
+                            + response.getVoteGranted() + "}");
 
                     synchronized (lock) {
                         if (response.getTerm() > currentTerm) {
                             becomeFollower(response.getTerm());
                             return;
                         }
-                        if (role == Role.CANDIDATE && currentTerm == electionTerm && response.getVoteGranted()) {
+                        if (role == Role.CANDIDATE
+                                && currentTerm == electionTerm
+                                && response.getVoteGranted()) {
                             int votes = votesReceived.incrementAndGet();
-                            System.out.println("Node " + nodeId + " received vote from " + peer.getPeerId() + " (total: " + votes + ")");
+                            System.out.println("Node " + nodeId
+                                    + " received vote from " + peer.getPeerId()
+                                    + " (total: " + votes + ")");
                             if (votes >= majority) {
                                 becomeLeader();
                             }
@@ -184,9 +210,10 @@ public class RaftNode {
     private void becomeLeader() {
         if (role == Role.LEADER) return;
         role = Role.LEADER;
-        currentLeaderId = nodeId; // PHASE 5: track self as leader
+        currentLeaderId = nodeId;
         System.out.println("Node " + nodeId + " became LEADER for term " + currentTerm);
-        emit("{\"type\":\"role_change\",\"node\":\"" + nodeId + "\",\"role\":\"LEADER\",\"term\":" + currentTerm + "}");
+        emit("{\"type\":\"role_change\",\"node\":\"" + nodeId
+                + "\",\"role\":\"LEADER\",\"term\":" + currentTerm + "}");
 
         if (electionTimer != null) {
             electionTimer.cancel(false);
@@ -235,7 +262,8 @@ public class RaftNode {
         currentTerm = newTerm;
         votedFor = null;
         System.out.println("Node " + nodeId + " stepping down to FOLLOWER for term " + currentTerm);
-        emit("{\"type\":\"role_change\",\"node\":\"" + nodeId + "\",\"role\":\"FOLLOWER\",\"term\":" + currentTerm + "}");
+        emit("{\"type\":\"role_change\",\"node\":\"" + nodeId
+                + "\",\"role\":\"FOLLOWER\",\"term\":" + currentTerm + "}");
 
         if (heartbeatTimer != null) {
             heartbeatTimer.cancel(false);
@@ -257,19 +285,16 @@ public class RaftNode {
                 persist();
             }
 
-            // My last log entry's term and index
             long myLastLogTerm = log.isEmpty() ? 0 : log.get(log.size() - 1).getTerm();
             long myLastLogIndex = log.size();
 
-            // Candidate's log is at least as up-to-date as mine if:
-            // 1. Candidate's last term is higher, OR
-            // 2. Same last term AND candidate's log is at least as long
             boolean candidateLogOk =
                     (request.getLastLogTerm() > myLastLogTerm) ||
                             (request.getLastLogTerm() == myLastLogTerm &&
                                     request.getLastLogIndex() >= myLastLogIndex);
 
-            boolean canVote = (votedFor == null || votedFor.equals(request.getCandidateId()))
+            boolean canVote = (votedFor == null
+                    || votedFor.equals(request.getCandidateId()))
                     && candidateLogOk;
 
             if (canVote) {
@@ -308,12 +333,10 @@ public class RaftNode {
 
             resetElectionTimer();
 
-            // prevLogIndex/prevLogTerm consistency check (Section 5.3)
             long prevLogIndex = request.getPrevLogIndex();
             long prevLogTerm = request.getPrevLogTerm();
 
             if (prevLogIndex > 0) {
-                // We don't have the entry at prevLogIndex at all
                 if (log.size() < prevLogIndex) {
                     System.out.println("Node " + nodeId
                             + " rejected AppendEntries: log too short (have "
@@ -321,14 +344,12 @@ public class RaftNode {
                     return AppendEntriesResponse.newBuilder()
                             .setTerm(currentTerm).setSuccess(false).build();
                 }
-                // We have the entry but its term doesn't match
                 long actualPrevTerm = log.get((int) prevLogIndex - 1).getTerm();
                 if (actualPrevTerm != prevLogTerm) {
                     System.out.println("Node " + nodeId
                             + " rejected AppendEntries: term mismatch at index "
                             + prevLogIndex + " (have " + actualPrevTerm
                             + ", expected " + prevLogTerm + ")");
-                    // Delete conflicting entry and everything after it (Section 5.3)
                     while (log.size() >= prevLogIndex) {
                         log.remove(log.size() - 1);
                     }
@@ -338,13 +359,10 @@ public class RaftNode {
                 }
             }
 
-            // Append new entries (delete conflicting ones first if needed)
             for (LogEntry entry : request.getEntriesList()) {
                 int idx = (int) entry.getIndex() - 1;
                 if (idx < log.size()) {
-                    // Conflict — existing entry at this index has different term
                     if (log.get(idx).getTerm() != entry.getTerm()) {
-                        // Delete this entry and everything after
                         while (log.size() > idx) {
                             log.remove(log.size() - 1);
                         }
@@ -353,17 +371,17 @@ public class RaftNode {
                     }
                     // else: identical entry already exists, skip
                 } else {
-                    // New entry, just append
                     log.add(entry);
                     persist();
                 }
             }
 
-            // Advance commit index and apply to state machine
+            // Advance lastApplied (not just commitIndex) so both are tracked correctly
             long newCommitIndex = Math.min(request.getLeaderCommit(), log.size());
-            while (commitIndex < newCommitIndex) {
-                commitIndex++;
-                LogEntry entry = log.get((int) commitIndex - 1);
+            while (lastApplied < newCommitIndex) {
+                lastApplied++;
+                commitIndex = lastApplied;
+                LogEntry entry = log.get((int) lastApplied - 1);
                 String[] parts = entry.getCommand().split("=", 2);
                 if (parts.length == 2) {
                     stateMachine.put(parts[0], parts[1]);
@@ -436,8 +454,9 @@ public class RaftNode {
             if (reachedMajority) {
                 synchronized (lock) {
                     commitIndex = entryIndex;
+                    lastApplied = entryIndex;
+                    stateMachine.put(key, value); // inside lock — atomic with commitIndex
                 }
-                stateMachine.put(key, value);
                 sendHeartbeats();
                 return true;
             } else {
